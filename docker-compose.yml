@@ -1,0 +1,93 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db:
+    image: postgres:15-alpine
+    env_file:
+      - .env
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_EXPOSE_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build: .
+    command: python -m crawler.consumer
+    env_file:
+      - .env
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      POSTGRES_HOST: db
+      METRICS_PORT: ${METRICS_PORT:-8001}
+      REDIS_HOST: redis
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    ports:
+      - "${METRICS_PORT:-8001}:8001"
+    volumes:
+      - ./data:/app/data
+
+  dashboard:
+    build: .
+    command: uvicorn crawler.dashboard:app --host 0.0.0.0 --port ${DASHBOARD_PORT:-8000}
+    env_file:
+      - .env
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      POSTGRES_HOST: db
+      REDIS_HOST: redis
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${DASHBOARD_PORT:-8000}:8000"
+    volumes:
+      - ./data:/app/data
+
+  scheduler:
+    build: .
+    command: python -m crawler.scheduler
+    env_file:
+      - .env
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      POSTGRES_HOST: db
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory-policy", "allkeys-lru", "--maxmemory", "256mb"]
+    ports:
+      - "6379:6379"
+
+volumes:
+  postgres_data:
+  data:

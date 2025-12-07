@@ -1,0 +1,14 @@
+services:
+  worker:
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST:-host.docker.internal}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  dashboard:
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST:-host.docker.internal}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+    depends_on: {}
