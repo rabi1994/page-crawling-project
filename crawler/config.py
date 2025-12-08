@@ -25,6 +25,7 @@ class Settings:
     request_timeout: int = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "10"))
     user_agent: str = os.getenv("USER_AGENT", "DistributedCrawler/0.1")
     html_storage_path: str = os.getenv("HTML_STORAGE_PATH", "data/html")
+    default_listen_interval_seconds: int = int(os.getenv("LISTEN_INTERVAL_SECONDS", "300"))
 
     redis_host: str = os.getenv("REDIS_HOST", "localhost")
     redis_port: int = int(os.getenv("REDIS_PORT", "6379"))
@@ -33,6 +34,7 @@ class Settings:
     cache_max_keys: int = int(os.getenv("CACHE_MAX_KEYS", "100000"))
 
     scheduler_enabled: bool = os.getenv("SCHEDULER_ENABLED", "false").lower() == "true"
+    stream_poll_seconds: float = float(os.getenv("STREAM_POLL_SECONDS", "2"))
 
     @property
     def database_url(self) -> str:

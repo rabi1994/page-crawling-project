@@ -1,12 +1,14 @@
 import hashlib
 import json
 import logging
+import re
 import signal
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
+from urllib.parse import urlparse
 
 import pika
 import requests
@@ -39,31 +41,54 @@ def _parse_payload(body: bytes) -> Dict[str, Any]:
         return {}
 
 
-def _save_html(crawl_id: str, content: str) -> str:
-    """Persist HTML to disk and return path."""
-    base_dir = Path(settings.html_storage_path)
+def _sanitize_slug(raw: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", raw.strip().lower())
+    cleaned = cleaned.strip("-")
+    return cleaned or "site"
+
+
+def _save_html(url: str, crawl_id: Optional[str], content: str) -> str:
+    """Persist HTML under a per-site folder with a readable timestamped filename."""
+    parsed = urlparse(url)
+    host = parsed.netloc or parsed.path or "site"
+    safe_host = _sanitize_slug(host)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    base_dir = Path(settings.html_storage_path) / safe_host
     base_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{crawl_id}-{int(time.time())}.html"
+
+    suffix = f"-{crawl_id[:8]}" if crawl_id else ""
+    filename = f"{safe_host}{suffix}-{timestamp}.html"
     path = base_dir / filename
     path.write_text(content, encoding="utf-8")
     return str(path)
 
 
-def _fetch_page(url: str) -> Dict[str, Any]:
+def _fetch_page(url: str, max_attempts: int = 3) -> Dict[str, Any]:
+    """Fetch a page with basic retry/backoff."""
     headers = {"User-Agent": settings.user_agent}
-    response = requests.get(url, headers=headers, timeout=settings.request_timeout)
-    response.raise_for_status()
-
-    content = response.text
-    soup = BeautifulSoup(content, "html.parser")
-    title = soup.title.string.strip() if soup.title and soup.title.string else None
-
-    return {
-        "status_code": response.status_code,
-        "title": title,
-        "content_length": len(content),
-        "content": content,
-    }
+    backoff = 1
+    last_exc: Optional[Exception] = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            response = requests.get(url, headers=headers, timeout=settings.request_timeout)
+            response.raise_for_status()
+            content = response.text
+            soup = BeautifulSoup(content, "html.parser")
+            title = soup.title.string.strip() if soup.title and soup.title.string else None
+            return {
+                "status_code": response.status_code,
+                "title": title,
+                "content_length": len(content),
+                "content": content,
+            }
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            logger.warning("Fetch attempt %s failed for %s: %s", attempt, url, exc)
+            if attempt < max_attempts:
+                time.sleep(backoff)
+                backoff *= 2
+    raise last_exc or RuntimeError("Fetch failed")
 
 
 def handle_message(channel: pika.adapters.blocking_connection.BlockingChannel, method, _properties, body: bytes) -> None:
@@ -113,7 +138,7 @@ def handle_message(channel: pika.adapters.blocking_connection.BlockingChannel, m
         if existing_hash and existing_hash == content_hash:
             change_detected = False
         else:
-            html_path = _save_html(crawl_id or run_id or "crawl", fetched["content"])
+            html_path = _save_html(url, crawl_id or run_id, fetched["content"])
         result_data.update(
             {
                 "status_code": fetched["status_code"],

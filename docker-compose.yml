@@ -51,7 +51,7 @@ services:
     volumes:
       - ./data:/app/data
 
-  dashboard:
+  dashboard-api:
     build: .
     command: uvicorn crawler.dashboard:app --host 0.0.0.0 --port ${DASHBOARD_PORT:-8000}
     env_file:
@@ -67,6 +67,15 @@ services:
       - "${DASHBOARD_PORT:-8000}:8000"
     volumes:
       - ./data:/app/data
+
+  dashboard-ui:
+    build:
+      context: .
+      dockerfile: ui/Dockerfile
+    depends_on:
+      - dashboard-api
+    ports:
+      - "8080:80"
 
   scheduler:
     build: .

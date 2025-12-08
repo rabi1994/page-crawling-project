@@ -13,7 +13,8 @@ Python-based crawler that uses RabbitMQ for task distribution, Postgres for stor
 - `rabbitmq`: broker with management UI on `:15672`.
 - `db`: Postgres database.
 - `worker`: consumes crawl tasks from RabbitMQ, fetches pages, stores results, and exposes Prometheus metrics.
-- `dashboard`: FastAPI service that summarizes results from Postgres and provides a simple HTML view plus a JSON API.
+- `dashboard-api`: FastAPI service for metrics, counts, JSON APIs, SSE stream, and health/readiness.
+- `dashboard-ui`: nginx-served static UI that proxies API calls to `dashboard-api`.
 
 ## Quick start
 1. Copy env template and adjust secrets if needed:
@@ -32,12 +33,15 @@ Python-based crawler that uses RabbitMQ for task distribution, Postgres for stor
    ```
 4. Observe:
    - Prometheus metrics: `http://localhost:8001/metrics`
-   - Dashboard API and HTML: `http://localhost:8000`
+   - Readiness: `http://localhost:8000/ready`, liveness: `http://localhost:8000/health`
+   - Dashboard API: `http://localhost:8000` (FastAPI, API-only)
+   - Dashboard UI (nginx proxied to API): `http://localhost:8080`
+   - SSE stream: `GET /stream/results?host=example.com&since_id=0` (use `limit` in tests)
    - RabbitMQ UI: `http://localhost:15672` (guest/guest by default)
 
 ## Dashboard and metrics
 - Worker exposes Prometheus metrics on `/metrics` (latency histogram, total tasks by status, last success timestamp).
-- Dashboard (`crawler/dashboard.py`) aggregates Postgres data into JSON at `/stats` and a small responsive HTML page at `/`.
+- Dashboard (`crawler/dashboard.py`) aggregates Postgres data into JSON at `/stats`, readiness at `/ready`, health at `/health`, metrics at `/metrics`, and serves an SSE stream at `/stream/results`.
 - `run_id` groups a batch of URLs; the dashboard counts unique runs and shows recent batches with success/failure breakdown.
 - Dashboard also exposes crawl submission and status APIs:
   - `POST /requests` with `{ "url": "...", "interval_seconds": 300 }` to queue a crawl and optionally repeat it.
@@ -45,10 +49,10 @@ Python-based crawler that uses RabbitMQ for task distribution, Postgres for stor
   - `GET /requests` to list active crawls, `GET /requests/{id}` to check status (Accepted, Running, Error, Complete, Not-Found).
   - `POST /requests/{id}/trigger` to force an immediate run.
   - `POST /requests/{id}/pause` and `/resume` to stop/restart interval crawls (also available as buttons in the UI).
-  - The HTML UI (`/`) lets you paste URLs, set an interval, and watch live status updates.
-  - The UI also supports uploading a txt/csv file of URLs with a shared interval.
+  - The HTML UI is served by `dashboard-ui` and proxies to `/api/...`; paste URLs, set an interval, watch live status, stream results by host, and browse/download snapshots.
 - HTML snapshots are written to `data/html` (configurable via `HTML_STORAGE_PATH`) and the completed status includes the saved file path.
 - Interval crawls include change detection: the worker hashes page content; if nothing changed since the last run, it skips saving HTML and keeps the last snapshot. When content changes, it updates `location_path` and `last_change_at`.
+- Rate limiting: simple per-IP fixed window on the API (default 300 requests/min).
 - Statuses:
   - **Accepted**: request received and pending.
   - **Running**: in progress.
@@ -82,9 +86,16 @@ Python-based crawler that uses RabbitMQ for task distribution, Postgres for stor
 - `crawler/consumer.py` - RabbitMQ consumer worker that fetches pages and saves results.
 - `crawler/producer.py` - CLI publisher for crawl tasks.
 - `crawler/db.py` and `crawler/models.py` - SQLAlchemy engine and models.
-- `crawler/dashboard.py` - FastAPI service for metrics, counts, and a simple UI.
+- `crawler/dashboard.py` - FastAPI service for metrics, counts, readiness, stream, and JSON APIs (UI served separately).
+- `crawler/services/crawl_requests.py` and `crawl_stats.py` - split service layer for requests and stats; `snapshots.py` for filesystem listing.
 - `crawler/metrics.py` - Prometheus counters/histograms for tasks and durations.
 - `docker-compose.yml` - Broker, DB, worker, and dashboard services.
+
+## Further docs
+- `docs/architect.md`: architecture overview.
+- `docs/flows.md`: request/queue/worker/status flows.
+- `docs/presentation.md`: setup/run flow, APIs, operations quick deck.
+- `docs/high-design.md`: component interactions and data flows.
 
 ## Using a local Postgres instead of the container
 1. Start Postgres on your host (e.g. via Homebrew) and create the user/db:
